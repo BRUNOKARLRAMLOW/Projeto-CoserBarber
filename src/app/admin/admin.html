@@ -267,11 +267,43 @@
                   <div class="db-empty-state__icon" aria-hidden="true">
                     <i class="fa-solid fa-mug-hot"></i>
                   </div>
-                  <h3 class="db-empty-state__title">Barbearia Fechada</h3>
+                  <h3 class="db-empty-state__title">
+                    {{ isDiaFolgaEspecifica() ? 'Dia de Folga Programada' : 'Barbearia Fechada' }}
+                  </h3>
                   <p class="db-empty-state__text">
-                    A barbearia está fechada às segundas-feiras e domingos. Aproveite o descanso!
+                    @if (isDiaFolgaEspecifica()) {
+                      Você marcou esta data como folga específica no seu expediente. Aproveite o descanso!
+                    } @else {
+                      Este dia da semana está fechado no seu expediente. Aproveite o descanso!
+                    }
                   </p>
                 </div>
+
+                @if (agendamentosFiltrados().length > 0) {
+                  <div class="folga-bookings-alert">
+                    <div class="folga-bookings-alert__header">
+                      <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
+                      <span>Existem {{ agendamentosFiltrados().length }} agendamento(s) registrados nesta data de folga:</span>
+                    </div>
+                    <div class="folga-bookings-alert__list">
+                      @for (ag of agendamentosFiltrados(); track ag.id) {
+                        <div class="folga-bookings-alert__item">
+                          <div class="folga-bookings-alert__info">
+                            <strong>{{ ag.horario }}</strong> — {{ ag.clienteNome }}
+                            <span class="text-secondary">({{ obterServicoNome(ag.servicoId) }})</span>
+                            @if (ag.clienteTelefone) {
+                              <span class="text-secondary"> · {{ ag.clienteTelefone }}</span>
+                            }
+                          </div>
+                          <button type="button" class="btn-delete" (click)="cancelarAgendamento(ag.id, ag.clienteNome)">
+                            <i class="fa-solid fa-trash-can" aria-hidden="true"></i>
+                            Cancelar
+                          </button>
+                        </div>
+                      }
+                    </div>
+                  </div>
+                }
               } @else {
                 
                 <div class="timeline-wrapper">
@@ -974,9 +1006,172 @@
         </section>
       }
 
-      <!-- ── ABA C: MEU EXPEDIENTE SEMANAL ── -->
+      <!-- ── ABA C: MEU EXPEDIENTE SEMANAL & FOLGAS ESPECÍFICAS ── -->
       @if (activeAdminTab() === 'expediente') {
         @if (activeConfig(); as config) {
+          @if (configSuccess()) {
+            <div class="alert alert--success" style="margin-top: 2rem; border-radius: 8px;">
+              <i class="fa-solid fa-circle-check" aria-hidden="true"></i>
+              <span>{{ configSuccess() }}</span>
+            </div>
+          }
+
+          <!-- 1. Calendário de Folgas em Datas Específicas -->
+          <section class="db-content" style="margin-top: 2rem;" aria-labelledby="folgas-heading">
+            <div class="db-content__header">
+              <h2 id="folgas-heading" class="db-content__title">
+                <i class="fa-solid fa-calendar-xmark text-accent" aria-hidden="true"></i>
+                Folgas em Datas Específicas
+              </h2>
+              @if (configDirty()) {
+                <span class="unsaved-pill">
+                  <i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>
+                  Alterações não salvas
+                </span>
+              }
+            </div>
+
+            <div class="schedule-editor-card">
+              <p class="schedule-editor-desc">
+                Selecione no calendário dias específicos em que você deseja folgar, sem precisar desativar o dia inteiro no seu expediente semanal.
+                Clique em uma data para marcar ou desmarcar a folga e clique em salvar.
+              </p>
+
+              <div class="folgas-layout">
+                <!-- Calendário Interativo de Folgas -->
+                <div class="mini-calendar folgas-calendar" role="region" aria-label="Calendário para selecionar dias específicos de folga">
+                  <div class="mcal-nav">
+                    <button type="button" class="mcal-nav__btn" (click)="prevFolgasMonth()" aria-label="Mês anterior">
+                      <i class="fa-solid fa-chevron-left" aria-hidden="true"></i>
+                    </button>
+                    <h3 class="mcal-nav__label">{{ folgasMesAno() }}</h3>
+                    <button type="button" class="mcal-nav__btn" (click)="nextFolgasMonth()" aria-label="Próximo mês">
+                      <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
+                    </button>
+                  </div>
+
+                  <div class="mcal-weekdays" aria-hidden="true">
+                    <span>Seg</span>
+                    <span>Ter</span>
+                    <span>Qua</span>
+                    <span>Qui</span>
+                    <span>Sex</span>
+                    <span class="sat">Sáb</span>
+                    <span class="sun">Dom</span>
+                  </div>
+
+                  <div class="mcal-grid" role="grid" aria-label="Dias do mês para folga">
+                    @for (day of folgasCalendarDays(); track ($index)) {
+                      @if (day === null) {
+                        <div class="mcal-cell mcal-cell--empty" role="gridcell" aria-hidden="true"></div>
+                      } @else {
+                        <button
+                          type="button"
+                          class="mcal-cell mcal-cell--day folgas-cell"
+                          [class.mcal-cell--today]="day.isToday"
+                          [class.mcal-cell--closed]="day.isWeeklyOff"
+                          [class.folgas-cell--past]="day.isPast && !day.isFolga"
+                          [class.folgas-cell--off]="day.isFolga"
+                          [disabled]="isSavingConfig() || day.isWeeklyOff || (day.isPast && !day.isFolga)"
+                          [attr.aria-pressed]="day.isFolga"
+                          [attr.aria-label]="day.date + (day.isWeeklyOff ? ' - folga semanal' : day.isFolga ? ' - folga específica marcada' : ' - dia disponível')"
+                          [title]="day.isWeeklyOff ? 'Folga semanal já configurada' : day.isFolga ? 'Clique para remover folga' : (day.isPast ? 'Data passada' : 'Clique para marcar folga')"
+                          (click)="toggleFolgaDia(day)"
+                        >
+                          <span class="mcal-cell__num">{{ day.day }}</span>
+                          @if (day.temAgendamento) {
+                            <span class="mcal-cell__dot" aria-hidden="true"></span>
+                          }
+                        </button>
+                      }
+                    }
+                  </div>
+
+                  <div class="folgas-legend" aria-label="Legenda do calendário de folgas">
+                    <span class="folgas-legend__item">
+                      <span class="folgas-legend__swatch folgas-legend__swatch--off"></span> Folga marcada
+                    </span>
+                    <span class="folgas-legend__item">
+                      <span class="folgas-legend__swatch folgas-legend__swatch--weekly"></span> Folga semanal
+                    </span>
+                    <span class="folgas-legend__item">
+                      <span class="folgas-legend__swatch folgas-legend__swatch--dot"></span> Com agendamento
+                    </span>
+                  </div>
+                </div>
+
+                <!-- Lista de Datas de Folga Selecionadas -->
+                <div class="folgas-sidebar">
+                  <div class="folgas-sidebar__header">
+                    <h3 class="folgas-sidebar__title">
+                      Dias de folga marcados ({{ diasFolgaSelecionados().length }})
+                    </h3>
+                    @if (temFolgasPassadas()) {
+                      <button
+                        type="button"
+                        class="btn-clear-past"
+                        [disabled]="isSavingConfig()"
+                        (click)="limparFolgasPassadas()"
+                      >
+                        <i class="fa-solid fa-broom" aria-hidden="true"></i>
+                        Limpar passadas
+                      </button>
+                    }
+                  </div>
+
+                  @if (diasFolgaSelecionados().length === 0) {
+                    <div class="folgas-empty">
+                      <i class="fa-regular fa-calendar-check" aria-hidden="true"></i>
+                      <p>Nenhuma folga específica marcada. Todos os seus dias de expediente semanal estão liberados.</p>
+                    </div>
+                  } @else {
+                    <ul class="folgas-list">
+                      @for (item of diasFolgaSelecionados(); track item.date) {
+                        <li class="folgas-list__item" [class.folgas-list__item--past]="item.isPast">
+                          <div class="folgas-list__info">
+                            <span class="folgas-list__date">
+                              <i class="fa-solid fa-calendar-day" aria-hidden="true"></i>
+                              {{ item.label }}
+                            </span>
+                            @if (item.agendamentosCount > 0) {
+                              <span class="folgas-list__warn">
+                                <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
+                                {{ item.agendamentosCount }} agendamento(s) neste dia
+                              </span>
+                            }
+                          </div>
+                          <button
+                            type="button"
+                            class="btn-remove-block"
+                            [disabled]="isSavingConfig()"
+                            (click)="removerFolgaDia(item.date)"
+                            [attr.aria-label]="'Remover folga de ' + item.label"
+                            title="Remover folga"
+                          >
+                            <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+                          </button>
+                        </li>
+                      }
+                    </ul>
+                  }
+
+                  <div class="folgas-sidebar__actions">
+                    <button type="button" class="btn-accent save-schedule-btn" [disabled]="isSavingConfig()" (click)="salvarExpediente()">
+                      @if (isSavingConfig()) {
+                        <span class="loader"></span>
+                        Salvando...
+                      } @else {
+                        <i class="fa-solid fa-floppy-disk" aria-hidden="true"></i>
+                        Salvar Folgas e Horários
+                      }
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 2. Configuração do Expediente Semanal -->
           <section class="db-content" style="margin-top: 2.5rem;" aria-labelledby="schedule-heading">
             <div class="db-content__header">
               <h2 id="schedule-heading" class="db-content__title">
@@ -988,15 +1183,8 @@
             <div class="schedule-editor-card">
               <p class="schedule-editor-desc">
                 Marque os dias da semana em que você realiza atendimentos e defina o horário de início e fim de funcionamento.
-                As mudanças salvam imediatamente e atualizam a agenda de agendamentos dos clientes em tempo real.
+                Ao salvar, as alterações atualizam a agenda de agendamentos dos clientes em tempo real.
               </p>
-
-              @if (configSuccess()) {
-                <div class="alert alert--success" style="margin-bottom: 2rem; border-radius: 8px;">
-                  <i class="fa-solid fa-circle-check" aria-hidden="true"></i>
-                  <span>{{ configSuccess() }}</span>
-                </div>
-              }
 
               <div class="schedule-editor-grid">
                 @for (dayIndex of [1, 2, 3, 4, 5, 6, 0]; track dayIndex) {
@@ -1004,7 +1192,7 @@
                     <div class="schedule-day-card" [class.schedule-day-card--inactive]="!dia.ativo">
                       <div class="schedule-day-row" [class.schedule-day-row--inactive]="!dia.ativo">
                         <label class="schedule-day-label">
-                          <input type="checkbox" [(ngModel)]="dia.ativo" [disabled]="isSavingConfig()" class="day-checkbox" />
+                          <input type="checkbox" [(ngModel)]="dia.ativo" (change)="marcarConfigAlterada()" [disabled]="isSavingConfig()" class="day-checkbox" />
                           <span class="day-status-indicator"></span>
                           <span class="day-name">{{ dia.diaNome }}</span>
                         </label>
@@ -1012,11 +1200,11 @@
                         <div class="schedule-day-hours" [style.opacity]="dia.ativo ? 1 : 0.4">
                           <div class="hour-input-group">
                             <span class="input-prefix">Início</span>
-                            <input type="time" [(ngModel)]="dia.inicio" [disabled]="!dia.ativo || isSavingConfig()" class="hour-input" step="1800" />
+                            <input type="time" [(ngModel)]="dia.inicio" (change)="marcarConfigAlterada()" [disabled]="!dia.ativo || isSavingConfig()" class="hour-input" step="1800" />
                           </div>
                           <div class="hour-input-group">
                             <span class="input-prefix">Fim</span>
-                            <input type="time" [(ngModel)]="dia.fim" [disabled]="!dia.ativo || isSavingConfig()" class="hour-input" step="1800" />
+                            <input type="time" [(ngModel)]="dia.fim" (change)="marcarConfigAlterada()" [disabled]="!dia.ativo || isSavingConfig()" class="hour-input" step="1800" />
                           </div>
                         </div>
 
@@ -1046,11 +1234,11 @@
                                 <div class="block-item">
                                   <div class="block-time-group">
                                     <span class="block-prefix">Bloquear de</span>
-                                    <input type="time" [(ngModel)]="bloq.inicio" [disabled]="isSavingConfig()" class="hour-input" step="1800" />
+                                    <input type="time" [(ngModel)]="bloq.inicio" (change)="marcarConfigAlterada()" [disabled]="isSavingConfig()" class="hour-input" step="1800" />
                                   </div>
                                   <div class="block-time-group">
                                     <span class="block-prefix">até</span>
-                                    <input type="time" [(ngModel)]="bloq.fim" [disabled]="isSavingConfig()" class="hour-input" step="1800" />
+                                    <input type="time" [(ngModel)]="bloq.fim" (change)="marcarConfigAlterada()" [disabled]="isSavingConfig()" class="hour-input" step="1800" />
                                   </div>
                                   <button type="button" class="btn-remove-block" (click)="removerBloqueio(dia, $index)" [disabled]="isSavingConfig()" title="Remover Bloqueio">
                                     <i class="fa-solid fa-trash-can" aria-hidden="true"></i>

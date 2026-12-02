@@ -201,11 +201,17 @@ export class AgendaService {
     return day === 0 || day === 1;
   }
 
+  isDiaFolgaEspecifica(data: string, barbeiroId: 'coser' | 'filippi'): boolean {
+    const config = this.configs()[barbeiroId];
+    return Boolean(config?.diasFolga?.includes(data));
+  }
+
   isDiaClosedParaBarbeiro(data: string, barbeiroId: 'coser' | 'filippi'): boolean {
     const [ano, mes, dia] = data.split('-').map(Number);
     const dayIndex = new Date(ano, mes - 1, dia).getDay();
     const config = this.configs()[barbeiroId];
     if (!config || !config.dias) return true;
+    if (config.diasFolga?.includes(data)) return true;
     return !config.dias[dayIndex]?.ativo;
   }
 
@@ -214,6 +220,7 @@ export class AgendaService {
     const dayIndex = new Date(ano, mes - 1, dia).getDay();
     const config = this.configs()[barbeiroId];
     if (!config || !config.dias) return [];
+    if (config.diasFolga?.includes(data)) return [];
     
     const diaConfig = config.dias[dayIndex];
     if (!diaConfig || !diaConfig.ativo) {
@@ -243,9 +250,13 @@ export class AgendaService {
     console.log('[AgendaService] Iniciando salvarBarbeiroConfig para:', config.barbeiroId);
     try {
       const docRef = doc(db, 'config_horarios', config.barbeiroId);
+      const payload: BarbeiroConfig = {
+        ...config,
+        diasFolga: config.diasFolga ? [...new Set(config.diasFolga)].sort() : [],
+      };
       console.log('[AgendaService] Referência criada:', docRef.path);
       console.log('[AgendaService] Executando setDoc no Firestore...');
-      await setDoc(docRef, config);
+      await setDoc(docRef, payload);
       console.log('[AgendaService] setDoc concluído com sucesso no Firestore!');
     } catch (e: any) {
       console.error("[AgendaService] Erro ao salvar expediente no Firestore:", e);

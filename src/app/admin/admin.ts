@@ -23,6 +23,24 @@ interface AdminCalendarDay {
   temAgendamento: boolean;
 }
 
+interface FolgaCalendarDay {
+  date: string;
+  day: number;
+  isToday: boolean;
+  isPast: boolean;
+  isWeeklyOff: boolean;
+  isFolga: boolean;
+  temAgendamento: boolean;
+  agendamentosCount: number;
+}
+
+interface FolgaDiaResumo {
+  date: string;
+  label: string;
+  isPast: boolean;
+  agendamentosCount: number;
+}
+
 interface TimelineSlot {
   horario: string;
   isClosed: boolean;
@@ -75,8 +93,17 @@ export default class AdminComponent implements OnDestroy {
   // ── Estado de Configuração de Expediente ─────────────────────
   readonly activeConfig = signal<BarbeiroConfig | null>(null);
   readonly isSavingConfig = signal<boolean>(false);
+  readonly configDirty = signal<boolean>(false);
   readonly salvandoEspecial = signal(false);
   readonly configSuccess = signal<string | null>(null);
+
+  readonly folgasViewDate = signal(
+    new Date(new Date().getFullYear(), new Date().getMonth(), 1)
+  );
+
+  readonly folgasMesAno = computed(() =>
+    this.folgasViewDate().toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })
+  );
 
   readonly loginForm = this.fb.nonNullable.group({
     email: ['', [Validators.required, Validators.email]],
@@ -196,12 +223,101 @@ export default class AdminComponent implements OnDestroy {
     return grid;
   });
 
+  // ── Computado: Grade do Calendário de Folgas (Meu Expediente) ──
+  readonly folgasCalendarDays = computed((): (FolgaCalendarDay | null)[] => {
+    const view = this.folgasViewDate();
+    const year = view.getFullYear();
+    const month = view.getMonth();
+
+    const firstDay = new Date(year, month, 1);
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    const rawOffset = firstDay.getDay(); // 0=Dom
+    const offset = rawOffset === 0 ? 6 : rawOffset - 1;
+
+    const grid: (FolgaCalendarDay | null)[] = Array(offset).fill(null);
+    const config = this.activeConfig();
+    const barber = this.loggedBarber();
+    const todosAgendamentos = this.svc.agendamentos();
+    const diasFolgaSet = new Set(config?.diasFolga ?? []);
+
+    for (let d = 1; d <= daysInMonth; d++) {
+      const date = new Date(year, month, d);
+      const dayOfWeek = date.getDay();
+      const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+
+      const isToday = date.getTime() === today.getTime();
+      const isPast = date < today;
+      const isWeeklyOff = config ? !config.dias?.[dayOfWeek]?.ativo : (dayOfWeek === 0 || dayOfWeek === 1);
+      const isFolga = diasFolgaSet.has(dateStr);
+      const agendamentosCount = todosAgendamentos.filter(
+        (a) => a.data === dateStr && (!barber || a.barbeiroId === barber)
+      ).length;
+
+      grid.push({
+        date: dateStr,
+        day: d,
+        isToday,
+        isPast,
+        isWeeklyOff,
+        isFolga,
+        temAgendamento: agendamentosCount > 0,
+        agendamentosCount,
+      });
+    }
+
+    return grid;
+  });
+
+  readonly diasFolgaSelecionados = computed((): FolgaDiaResumo[] => {
+    const diasFolga = this.activeConfig()?.diasFolga ?? [];
+    const barber = this.loggedBarber();
+    const todosAgendamentos = this.svc.agendamentos();
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    return [...new Set(diasFolga)]
+      .sort()
+      .map((dateStr) => {
+        const [ano, mes, dia] = dateStr.split('-').map(Number);
+        const dateObj = new Date(ano, mes - 1, dia);
+        const agendamentosCount = todosAgendamentos.filter(
+          (a) => a.data === dateStr && (!barber || a.barbeiroId === barber)
+        ).length;
+
+        return {
+          date: dateStr,
+          label: dateObj.toLocaleDateString('pt-BR', {
+            weekday: 'short',
+            day: '2-digit',
+            month: 'short',
+            year: 'numeric',
+          }),
+          isPast: dateObj < today,
+          agendamentosCount,
+        };
+      });
+  });
+
+  readonly temFolgasPassadas = computed(() =>
+    this.diasFolgaSelecionados().some((d) => d.isPast)
+  );
+
   // ── Computados: Linhas do Tempo Individuais ──────────────────
   readonly isDiaClosed = computed(() => {
     const data = this.filtroData();
     const barber = this.loggedBarber();
     if (!data || !barber) return false;
     return this.svc.isDiaClosedParaBarbeiro(data, barber);
+  });
+
+  readonly isDiaFolgaEspecifica = computed(() => {
+    const data = this.filtroData();
+    const barber = this.loggedBarber();
+    if (!data || !barber) return false;
+    return this.svc.isDiaFolgaEspecifica(data, barber);
   });
 
   readonly coserTimeline = computed((): TimelineSlot[] => {
@@ -345,7 +461,11 @@ export default class AdminComponent implements OnDestroy {
         if (globalConfig) {
           const clone = JSON.parse(JSON.stringify(globalConfig)) as BarbeiroConfig;
           if (!this.isSavingConfig()) {
-            this.activeConfig.set(clone);
+            this.activeConfig.set({
+              ...clone,
+              diasFolga: clone.diasFolga ? [...clone.diasFolga] : [],
+            });
+            this.configDirty.set(false);
           }
         }
       }
@@ -416,13 +536,84 @@ export default class AdminComponent implements OnDestroy {
     this.activeAdminTab.set('agenda');
   }
 
+  prevFolgasMonth(): void {
+    const d = this.folgasViewDate();
+    this.folgasViewDate.set(new Date(d.getFullYear(), d.getMonth() - 1, 1));
+  }
+
+  nextFolgasMonth(): void {
+    const d = this.folgasViewDate();
+    this.folgasViewDate.set(new Date(d.getFullYear(), d.getMonth() + 1, 1));
+  }
+
+  marcarConfigAlterada(): void {
+    this.activeConfig.update((c) => (c ? { ...c } : c));
+    this.configDirty.set(true);
+  }
+
+  toggleFolgaDia(day: FolgaCalendarDay): void {
+    if (this.isSavingConfig() || day.isWeeklyOff) return;
+    if (day.isPast && !day.isFolga) return;
+
+    const current = this.activeConfig();
+    if (!current) return;
+
+    const existing = current.diasFolga ?? [];
+    const nextDiasFolga = day.isFolga
+      ? existing.filter((d) => d !== day.date)
+      : [...new Set([...existing, day.date])].sort();
+
+    this.activeConfig.set({
+      ...current,
+      diasFolga: nextDiasFolga,
+    });
+    this.configDirty.set(true);
+  }
+
+  removerFolgaDia(date: string): void {
+    if (this.isSavingConfig()) return;
+    const current = this.activeConfig();
+    if (!current) return;
+
+    const nextDiasFolga = (current.diasFolga ?? []).filter((d) => d !== date);
+    this.activeConfig.set({
+      ...current,
+      diasFolga: nextDiasFolga,
+    });
+    this.configDirty.set(true);
+  }
+
+  limparFolgasPassadas(): void {
+    if (this.isSavingConfig()) return;
+    const current = this.activeConfig();
+    if (!current) return;
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    const nextDiasFolga = (current.diasFolga ?? []).filter((dateStr) => {
+      const [ano, mes, dia] = dateStr.split('-').map(Number);
+      return new Date(ano, mes - 1, dia) >= today;
+    });
+
+    this.activeConfig.set({
+      ...current,
+      diasFolga: nextDiasFolga,
+    });
+    this.configDirty.set(true);
+  }
+
   loadBarberConfig(): void {
     const barber = this.loggedBarber();
     if (barber) {
       const globalConfig = this.svc.configs()[barber];
       if (globalConfig) {
         const clone = JSON.parse(JSON.stringify(globalConfig)) as BarbeiroConfig;
-        this.activeConfig.set(clone);
+        this.activeConfig.set({
+          ...clone,
+          diasFolga: clone.diasFolga ? [...clone.diasFolga] : [],
+        });
+        this.configDirty.set(false);
       }
     }
   }
@@ -444,9 +635,10 @@ export default class AdminComponent implements OnDestroy {
       console.log('[AdminComponent] Chamando serviço para salvar...');
       await this.svc.salvarBarbeiroConfig(config);
       console.log('[AdminComponent] Retorno do serviço concluído!');
-      this.configSuccess.set('Horários de expediente salvos com sucesso!');
+      this.configDirty.set(false);
+      this.configSuccess.set('Configurações de expediente e folgas salvas com sucesso!');
       setTimeout(() => this.configSuccess.set(null), 4000);
-      alert('Horários salvos com sucesso no Firestore!');
+      alert('Expediente e folgas salvos com sucesso no Firestore!');
     } catch (err: any) {
       console.error('[AdminComponent] Erro capturado no componente:', err);
       alert('Erro ao salvar no banco: ' + (err?.message || err));
@@ -466,6 +658,7 @@ export default class AdminComponent implements OnDestroy {
     const current = this.activeConfig();
     if (current) {
       this.activeConfig.set({ ...current });
+      this.configDirty.set(true);
     }
   }
 
@@ -477,6 +670,7 @@ export default class AdminComponent implements OnDestroy {
       const current = this.activeConfig();
       if (current) {
         this.activeConfig.set({ ...current });
+        this.configDirty.set(true);
       }
     }
   }

@@ -67,9 +67,16 @@ export default class AgendaComponent {
       this.recalcularHorarios();
     });
 
-    // Também reage à mudança de agendamentos no banco
+    // Também reage à mudança de agendamentos ou configurações de expediente no banco
     effect(() => {
       const _ = this.svc.agendamentos();
+      const _configs = this.svc.configs();
+      const data = this.selectedDate();
+      const barbeiro = this.barbeiroSelecionado();
+      if (data && barbeiro && this.svc.isDiaClosedParaBarbeiro(data, barbeiro)) {
+        this.clearSelection();
+        return;
+      }
       this.recalcularHorarios();
     });
 

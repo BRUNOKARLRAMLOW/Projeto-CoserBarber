@@ -46,4 +46,5 @@ export interface BarbeiroConfig {
   dias: {
     [dayIndex: number]: DiaConfig;
   };
+  diasFolga?: string[]; // Datas específicas de folga no formato YYYY-MM-DD
 }
